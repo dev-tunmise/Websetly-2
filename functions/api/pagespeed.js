@@ -57,14 +57,16 @@ export async function onRequestGet({ request, env }) {
 
   /* Ten minutes of edge cache. Repeat scans of the same URL are common — people
      re-run after a fix — and each one is a full quota unit. */
-  const upstream = await fetch(psi.href, { cf: { cacheTtl: 600, cacheEverything: true } });
-  const body = await upstream.text();
+const upstream = await fetch(psi.href, {
+  cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 600, '400-599': 0 } },
+});
+const body = await upstream.text();
 
   return new Response(body, {
     status: upstream.status,
     headers: {
       'Content-Type': 'application/json',
-      'Cache-Control': 'public, max-age=600',
+'Cache-Control': upstream.ok ? 'public, max-age=600' : 'no-store',
     },
   });
 }
