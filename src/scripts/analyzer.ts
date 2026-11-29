@@ -395,20 +395,35 @@ ${ctaPanel(r)}
  * contact details — so one enquiry produces one message rather than two, and
  * a visitor who abandons halfway does not generate an unreachable lead.
  */
-type LeadField = { name: string; label: string; type: string; autocomplete: string; required: boolean; hint?: string };
+type ContactMethod = 'Email' | 'WhatsApp' | 'Phone Call';
 
-const LEAD_FIELDS: LeadField[] = [
-  { name: 'name', label: 'Name', type: 'text', autocomplete: 'name', required: true },
-  { name: 'email', label: 'Email address', type: 'email', autocomplete: 'email', required: true },
-  {
-    name: 'phone',
+/** One input, three personalities: the dropdown swaps these onto it. */
+const CONTACT_METHODS: Record<
+  ContactMethod,
+  { label: string; type: string; placeholder: string; autocomplete: string; inputmode: string }
+> = {
+  Email: {
+    label: 'Email address',
+    type: 'email',
+    placeholder: 'you@example.com',
+    autocomplete: 'email',
+    inputmode: 'email',
+  },
+  WhatsApp: {
+    label: 'WhatsApp number',
+    type: 'tel',
+    placeholder: '+234 800 000 0000',
+    autocomplete: 'tel',
+    inputmode: 'tel',
+  },
+  'Phone Call': {
     label: 'Phone number',
     type: 'tel',
+    placeholder: '+234 800 000 0000',
     autocomplete: 'tel',
-    required: false,
-    hint: 'Optional',
+    inputmode: 'tel',
   },
-];
+};
 
 /**
  * Whether the report actually surfaced anything wrong.
@@ -480,24 +495,10 @@ function ctaIntro(): string {
 }
 
 function ctaForm(): string {
-  const fields = LEAD_FIELDS.map(
-    (f) => `
-      <div>
-        <label for="lead-${f.name}" class="block text-sm font-medium text-white">
-          ${f.label}${f.hint ? ` <span class="font-normal text-brand-300">(${f.hint})</span>` : ''}
-        </label>
-        <input
-          type="${f.type}"
-          id="lead-${f.name}"
-          name="${f.name}"
-          autocomplete="${f.autocomplete}"
-          ${f.required ? 'required' : ''}
-          aria-describedby="lead-${f.name}-error"
-          class="field mt-1.5"
-        />
-        <p id="lead-${f.name}-error" class="mt-1.5 text-xs text-red-200" data-field-error hidden></p>
-      </div>`,
-  ).join('');
+  const first = CONTACT_METHODS.Email;
+  const options = (Object.keys(CONTACT_METHODS) as ContactMethod[])
+    .map((m) => `<option value="${m}">${m}</option>`)
+    .join('');
 
   return `
     <h3 tabindex="-1" data-cta-focus class="text-2xl text-white sm:text-3xl">
@@ -506,7 +507,57 @@ function ctaForm(): string {
     <p class="mt-3 text-brand-100">How would you like us to reach you?</p>
 
     <form data-cta-form class="mt-7 max-w-3xl" novalidate>
-      <div class="grid gap-5 sm:grid-cols-3">${fields}</div>
+      <div class="grid gap-5 sm:grid-cols-3">
+        <div>
+          <label for="lead-name" class="block text-sm font-medium text-white">Name</label>
+          <input
+            type="text"
+            id="lead-name"
+            name="name"
+            autocomplete="name"
+            required
+            aria-describedby="lead-name-error"
+            class="field mt-1.5"
+          />
+          <p id="lead-name-error" class="mt-1.5 text-xs text-red-200" data-field-error hidden></p>
+        </div>
+
+        <div>
+          <label for="lead-contact_method" class="block text-sm font-medium text-white">
+            Best way to reach you
+          </label>
+          <select
+            id="lead-contact_method"
+            name="contact_method"
+            data-lead-method
+            class="field mt-1.5"
+          >
+            ${options}
+          </select>
+        </div>
+
+        <div>
+          <label
+            for="lead-contact_value"
+            data-lead-label
+            class="block text-sm font-medium text-white"
+          >
+            ${first.label}
+          </label>
+          <input
+            type="${first.type}"
+            id="lead-contact_value"
+            name="contact_value"
+            required
+            autocomplete="${first.autocomplete}"
+            inputmode="${first.inputmode}"
+            placeholder="${first.placeholder}"
+            aria-describedby="lead-contact_value-error"
+            class="field mt-1.5"
+          />
+          <p id="lead-contact_value-error" class="mt-1.5 text-xs text-red-200" data-field-error hidden></p>
+        </div>
+      </div>
 
       <!-- Honeypot. Bots fill it; people never see it. -->
       <div class="hidden" aria-hidden="true">
@@ -611,6 +662,29 @@ function wireCta(mount: HTMLElement, report: Report): void {
     void submitLead(panel, form, report, endpoint);
   });
 
+  // Swap label, placeholder and keyboard type when the contact method changes.
+  panel.addEventListener('change', (event) => {
+    const select = (event.target as HTMLElement).closest<HTMLSelectElement>('[data-lead-method]');
+    if (!select) return;
+    const cfg = CONTACT_METHODS[select.value as ContactMethod];
+    const input = panel.querySelector<HTMLInputElement>('#lead-contact_value');
+    const label = panel.querySelector<HTMLElement>('[data-lead-label]');
+    const error = panel.querySelector<HTMLElement>('#lead-contact_value-error');
+    if (!cfg || !input || !label) return;
+
+    label.textContent = cfg.label;
+    input.type = cfg.type;
+    input.placeholder = cfg.placeholder;
+    input.setAttribute('autocomplete', cfg.autocomplete);
+    input.setAttribute('inputmode', cfg.inputmode);
+    input.value = '';
+    input.removeAttribute('aria-invalid');
+    if (error) {
+      error.hidden = true;
+      error.textContent = '';
+    }
+  });
+
   // Clear a field's error as soon as the visitor starts correcting it.
   panel.addEventListener('input', (event) => {
     const input = event.target as HTMLInputElement;
@@ -624,25 +698,46 @@ function wireCta(mount: HTMLElement, report: Report): void {
   });
 }
 
-/** Uses the browser's own ValidityState rather than a hand-rolled email regex. */
+/** Email uses the browser's own check; phone and WhatsApp accept 7-15 digits. */
 function validateLead(form: HTMLFormElement): HTMLInputElement | null {
   let firstInvalid: HTMLInputElement | null = null;
+  const method = ((form.elements.namedItem('contact_method') as HTMLSelectElement | null)?.value ??
+    'Email') as ContactMethod;
 
-  for (const field of LEAD_FIELDS) {
-    const input = form.elements.namedItem(field.name) as HTMLInputElement | null;
-    const error = form.querySelector<HTMLElement>(`#lead-${field.name}-error`);
+  const checks = [
+    { name: 'name', label: 'Name' },
+    { name: 'contact_value', label: CONTACT_METHODS[method].label },
+  ];
+
+  for (const f of checks) {
+    const input = form.elements.namedItem(f.name) as HTMLInputElement | null;
+    const error = form.querySelector<HTMLElement>(`#lead-${f.name}-error`);
     if (!input || !error) continue;
 
-    if (input.checkValidity()) {
+    const value = input.value.trim();
+    let message = '';
+
+    if (!value) {
+      message = `${f.label} is required.`;
+    } else if (f.name === 'contact_value') {
+      if (method === 'Email') {
+        if (!input.checkValidity()) message = 'Enter a valid email address.';
+      } else {
+        const digits = value.replace(/\D/g, '');
+        if (!/^[+\d\s()\-.]+$/.test(value) || digits.length < 7 || digits.length > 15) {
+          message = 'Enter a valid number, including the country code.';
+        }
+      }
+    }
+
+    if (!message) {
       error.hidden = true;
       error.textContent = '';
       input.removeAttribute('aria-invalid');
       continue;
     }
 
-    error.textContent = input.validity.valueMissing
-      ? `${field.label} is required.`
-      : `Enter a valid ${field.label.toLowerCase()}.`;
+    error.textContent = message;
     error.hidden = false;
     input.setAttribute('aria-invalid', 'true');
     if (!firstInvalid) firstInvalid = input;
@@ -666,6 +761,8 @@ async function submitLead(
   const button = form.querySelector<HTMLButtonElement>('[data-cta-submit]');
   const formError = form.querySelector<HTMLElement>('[data-cta-error]');
   const data = new FormData(form);
+  const method = String(data.get('contact_method') ?? 'Email');
+  const contactValue = String(data.get('contact_value') ?? '').trim();
 
   if (formError) {
     formError.hidden = true;
@@ -682,8 +779,10 @@ async function submitLead(
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: data.get('name'),
-        email: data.get('email'),
-        phone: data.get('phone') || 'Not provided',
+        contact_method: method,
+        contact_value: contactValue,
+        // Formspree uses `email` as the reply-to, so only set it for Email.
+        email: method === 'Email' ? contactValue : undefined,
         _gotcha: data.get('_gotcha'),
         _subject: `Analyzer report request — ${report.finalUrl}`,
         source: 'analyzer-report',
